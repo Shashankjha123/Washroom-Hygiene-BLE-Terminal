@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Washroom_Hygiene BLE Terminal</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+body{font-family:system-ui,sans-serif;background:#1e1e1e;color:#ddd;margin:0;padding:12px}
+button,input,select{font:inherit;padding:8px;border-radius:6px;border:1px solid #555;background:#333;color:#eee}
+button{cursor:pointer}button:hover{background:#444}
+#bar{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px}
+#log{height:50vh;overflow:auto;background:#111;border:1px solid #444;border-radius:6px;padding:8px;font:13px monospace;white-space:pre-wrap;word-break:break-all}
+.rx{color:#4f4}.tx{color:#6cf}.sys{color:#fc4}.err{color:#f66}
+#macros{display:grid;grid-template-columns:repeat(6,1fr);gap:6px;margin:8px 0}
+#send{display:flex;gap:8px}#send input{flex:1}
+small{color:#999}
+</style></head><body>
+<h3>Washroom_Hygiene BLE Terminal</h3>
+<div id="bar">
+ <button id="conn">Connect</button><button id="disc" disabled>Disconnect</button>
+ <select id="eol"><option value="\n">Send + LF</option><option value="\r\n">Send + CR LF</option><option value="">No newline</option></select>
+ <button id="clr">Clear</button><button id="dl">Download log</button>
+ <span id="st">Disconnected</span>
+</div>
+<div id="log"></div>
+<div id="macros"></div>
+<small>Click a macro to send it. Right-click (or long-press) a macro to edit it. Macros are saved in this browser.</small>
+<div id="send"><input id="msg" placeholder="SSID:your_wifi_name;PASS:your_wifi_password"><button id="go">Send</button></div>
+<script>
+const SVC='6e400001-b5a3-f393-e0a9-e50e24dcca9e', WR='6e400002-b5a3-f393-e0a9-e50e24dcca9e', RD='6e400003-b5a3-f393-e0a9-e50e24dcca9e';
+const $=id=>document.getElementById(id);
+let dev,wch,rch,text='';
+const ts=()=>new Date().toTimeString().slice(0,8)+'.'+String(Date.now()%1000).padStart(3,'0');
+function log(m,c){const d=document.createElement('div');d.className=c;d.textContent=ts()+' '+m;$('log').appendChild(d);$('log').scrollTop=1e9;text+=ts()+' '+m+'\n';}
+function setSt(s){$('st').textContent=s;}
+async function connect(){
+ try{
+  dev=await navigator.bluetooth.requestDevice({filters:[{namePrefix:'Washroom_Hygiene'}],optionalServices:[SVC]});
+  dev.addEventListener('gattserverdisconnected',()=>{log('Disconnected','sys');setSt('Disconnected');$('conn').disabled=false;$('disc').disabled=true;});
+  log('Connecting to '+dev.name+' ...','sys');
+  const srv=await dev.gatt.connect(), svc=await srv.getPrimaryService(SVC);
+  wch=await svc.getCharacteristic(WR); rch=await svc.getCharacteristic(RD);
+  await rch.startNotifications();
+  rch.addEventListener('characteristicvaluechanged',e=>log(new TextDecoder().decode(e.target.value),'rx'));
+  log('Connected','sys');setSt('Connected: '+dev.name);$('conn').disabled=true;$('disc').disabled=false;
+ }catch(e){log('Error: '+e.message,'err');}
+}
+async function send(s){
+ if(!wch||!dev||!dev.gatt.connected){log('Not connected','err');return;}
+ const data=new TextEncoder().encode(s+$('eol').value.replace('\\n','\n').replace('\\r','\r'));
+ try{
+  if(wch.properties.write && wch.writeValueWithResponse) await wch.writeValueWithResponse(data);
+  else for(let i=0;i<data.length;i+=20) await wch.writeValueWithoutResponse(data.slice(i,i+20));
+  log(s,'tx');
+ }catch(e){log('Send error: '+e.message,'err');}
+}
+const M=JSON.parse(localStorage.getItem('macros')||'null')||Array.from({length:6},(_,i)=>({n:'M'+(i+1),v:''}));
+function drawM(){ $('macros').innerHTML='';M.forEach((m,i)=>{const b=document.createElement('button');b.textContent=m.n;b.title=m.v||'(empty)';
+ b.onclick=()=>m.v?send(m.v):log(m.n+' is empty - right-click to edit','sys');
+ b.oncontextmenu=e=>{e.preventDefault();const v=prompt('Value for '+m.n,m.v);if(v!==null){m.v=v;localStorage.setItem('macros',JSON.stringify(M));drawM();}};
+ $('macros').appendChild(b);});}
+drawM();
+$('conn').onclick=connect;$('disc').onclick=()=>dev&&dev.gatt.disconnect();
+$('go').onclick=()=>{send($('msg').value);};$('msg').onkeydown=e=>{if(e.key==='Enter')send($('msg').value);};
+$('clr').onclick=()=>{$('log').innerHTML='';};
+$('dl').onclick=()=>{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([text],{type:'text/plain'}));a.download='ble_log_'+Date.now()+'.txt';a.click();};
+if(!navigator.bluetooth)log('Web Bluetooth not supported. Use Chrome or Edge.','err');
+</script></body></html>
